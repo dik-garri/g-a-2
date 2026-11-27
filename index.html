@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>Рубеж обороны</title>
+  <meta name="description" content="Военная Tower Defense: построй оборону, контролируй поле боя, выдержи каждую волну.">
+  <meta name="theme-color" content="#1a1f13">
+  <meta name="color-scheme" content="dark">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Рубеж">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Russo+One&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <div id="menu-backdrop" aria-hidden="true">
+      <canvas id="menu-bg" width="640" height="360"></canvas>
+      <div class="mb-grid"></div>
+      <div class="mb-radar"></div>
+      <div class="mb-vignette"></div>
+    </div>
+
+    <div id="stage">
+      <canvas id="game" aria-label="Поле боя"></canvas>
+    </div>
+
+    <div id="hud" hidden></div>
+    <div id="sheet" hidden></div>
+    <div id="banners" aria-live="polite"></div>
+    <div id="toasts" aria-live="polite"></div>
+    <div id="screen" hidden></div>
+    <div id="modal" hidden></div>
+    <div id="update" hidden role="status"></div>
+    <div id="rotate" hidden></div>
+
+    <noscript><div class="noscript">Для игры нужен JavaScript.</div></noscript>
+  </div>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

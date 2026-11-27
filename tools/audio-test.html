@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio test</title>
+<style>
+  body { background: #1f2416; color: #e2ce96; font: 14px system-ui, sans-serif; margin: 16px; }
+  button { margin: 3px; padding: 8px 12px; background: #4e5e2c; color: #fff; border: 1px solid #e2ce96; border-radius: 6px; }
+  h2 { font-size: 15px; margin: 16px 0 6px; }
+  #log { white-space: pre-wrap; font-family: monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Тест звука «Рубеж обороны»</h1>
+<button id="unlock">unlock()</button>
+<h2>SFX</h2><div id="sfx"></div>
+<h2>Музыка</h2><div id="music"></div>
+<h2>Громкость</h2>
+<label>music <input id="vm" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+<label>sfx <input id="vs" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+<label><input id="em" type="checkbox" checked> music on</label>
+<label><input id="es" type="checkbox" checked> sfx on</label>
+<button id="spam">spam mg x100</button>
+<pre id="log"></pre>
+<script type="module">
+  import { audio } from '../js/audio.js';
+  window.audio = audio;
+  const names = ['mg','artillery','missile','emp','sniper','explosion','explosion_big','hit','kill','kill_vehicle',
+    'build','upgrade','sell','wave_start','wave_clear','base_hit','boss','victory','defeat','click','error','airstrike','coin'];
+  const sfx = document.getElementById('sfx');
+  for (const n of names) {
+    const b = document.createElement('button'); b.textContent = n;
+    b.onclick = () => { audio.unlock(); audio.play(n); };
+    sfx.appendChild(b);
+  }
+  const mus = document.getElementById('music');
+  for (const n of ['menu', 'build', 'wave', 'boss', null]) {
+    const b = document.createElement('button'); b.textContent = String(n);
+    b.onclick = () => { audio.unlock(); audio.setMusic(n); };
+    mus.appendChild(b);
+  }
+  document.getElementById('unlock').onclick = () => audio.unlock();
+  const vm = document.getElementById('vm'), vs = document.getElementById('vs');
+  vm.oninput = vs.oninput = () => audio.setVolumes({ music: +vm.value, sfx: +vs.value });
+  const em = document.getElementById('em'), es = document.getElementById('es');
+  em.onchange = es.onchange = () => audio.setEnabled({ music: em.checked, sfx: es.checked });
+  document.getElementById('spam').onclick = () => { audio.unlock(); for (let i = 0; i < 100; i++) audio.play('mg'); };
+  setInterval(() => { document.getElementById('log').textContent = JSON.stringify(audio.debug(), null, 1); }, 250);
+</script>
+</body>
+</html>

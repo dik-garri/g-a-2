@@ -1,0 +1,67 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stamp build id
+        run: |
+          BUILD="${GITHUB_SHA::12}-${GITHUB_RUN_NUMBER}"
+          echo "Build: $BUILD"
+          sed -i "s/__BUILD__/${BUILD}/g" js/version.js version.json sw.js
+          grep -q "$BUILD" js/version.js
+          grep -q "$BUILD" version.json
+          grep -q "$BUILD" sw.js
+
+      - name: Inject precache list into sw.js
+        run: |
+          python3 - <<'PY'
+          import os, json
+          exts = ('.html', '.css', '.js', '.png', '.svg', '.webmanifest', '.woff2', '.ico')
+          skip_dirs = {'.git', '.github', 'tools', 'node_modules'}
+          files = []
+          for root, dirs, names in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in skip_dirs]
+              for n in names:
+                  if n.endswith(exts) and n != 'sw.js':
+                      files.append('./' + os.path.relpath(os.path.join(root, n), '.').replace(os.sep, '/'))
+          files.sort()
+          src = open('sw.js', encoding='utf-8').read()
+          assert '/*__ASSETS__*/' in src, 'placeholder missing in sw.js'
+          src = src.replace('/*__ASSETS__*/', ', '.join(json.dumps(f) for f in files))
+          open('sw.js', 'w', encoding='utf-8').write(src)
+          print('\n'.join(files))
+          PY
+          node --check sw.js
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

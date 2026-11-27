@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Renderer test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 12px system-ui, sans-serif; overflow: hidden; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #hud { position: fixed; left: 6px; top: 6px; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; z-index: 2; }
+  #thumbs { display: none; position: fixed; inset: 0; background: #222; padding: 10px; gap: 10px; flex-wrap: wrap; overflow: auto; z-index: 3; }
+  #thumbs canvas { width: 320px; height: 180px; border: 1px solid #555; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="thumbs"></div>
+<script type="module">
+import { Renderer } from '../js/render/renderer.js';
+import { TOWER_ORDER, TOWERS } from '../js/data/towers.js';
+import { ENEMIES } from '../js/data/enemies.js';
+import { AIRSTRIKE } from '../js/config.js';
+
+const q = new URLSearchParams(location.search);
+let MAPS;
+try { ({ MAPS } = await import('../js/data/maps.js')); } catch (e) { console.warn('maps.js not loadable', e); }
+const FALLBACK = {
+  id: 'mock', name: 'Mock', theme: q.get('theme') || 'grass',
+  path: [[-40, 200], [400, 200], [450, 250], [450, 650], [500, 700], [1100, 700], [1150, 650], [1150, 300], [1200, 250], [1450, 250], [1450, 500]],
+  slots: [[300, 300], [560, 300], [560, 560], [700, 600], [850, 600], [1000, 600], [1050, 420], [1270, 350], [1300, 160], [1350, 420]],
+  decor: [
+    { type: 'water', points: [[0, 760], [300, 720], [380, 900], [0, 900]] },
+    { type: 'cliff', points: [[700, 120], [900, 90], [960, 200], [820, 260], [690, 210]] },
+    ...['rock', 'tree', 'pine', 'bush', 'palm', 'building', 'hangar', 'crate', 'barrel', 'tent', 'sandbags', 'wreck', 'crater', 'container', 'radar', 'tank_trap', 'fuel_tank']
+      .map((type, i) => ({ type, x: 120 + (i % 9) * 150, y: i < 9 ? 450 : 820, s: 1, r: i * 0.3 })),
+    { type: 'fence', x: 1500, y: 700, s: 140, r: 1.57 },
+  ],
+};
+const mapIdx = +(q.get('map') || 0);
+let map = MAPS && MAPS[mapIdx] ? MAPS[mapIdx] : FALLBACK;
+if (q.get('theme')) map = { ...map, theme: q.get('theme') };
+if (q.get('mock')) map = { ...FALLBACK, theme: q.get('theme') || 'grass' };
+
+const canvas = document.getElementById('c');
+const zoom = +(q.get('zoom') || 1);
+if (zoom !== 1) { canvas.style.width = 100 * zoom + 'vw'; canvas.style.height = 100 * zoom + 'vh'; canvas.style.position = 'absolute'; }
+const gallery = !!q.get('gallery');
+if (gallery) {
+  map = { ...map, slots: [], decor: [], path: [[-40, 860], [1640, 860]] };
+  for (let l = 0; l < 3; l++) for (let i = 0; i < 5; i++) map.slots.push([90 + i * 100, 70 + l * 100]);
+  map.slots.push([590, 70], [590, 170]);
+}
+const r = new Renderer(canvas);
+r.setMap(map);
+addEventListener('resize', () => r.resize());
+
+// --- path helper
+function sampler(path) {
+  const segs = []; let L = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const [x1, y1] = path[i], [x2, y2] = path[i + 1]; const l = Math.hypot(x2 - x1, y2 - y1);
+    segs.push({ x1, y1, x2, y2, l, a: Math.atan2(y2 - y1, x2 - x1), d0: L }); L += l;
+  }
+  return { L, at(d) { d = Math.max(0, Math.min(L, d)); for (const s of segs) if (d <= s.d0 + s.l) { const t = (d - s.d0) / s.l; return { x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t, a: s.a }; } const s = segs[segs.length - 1]; return { x: s.x2, y: s.y2, a: s.a }; } };
+}
+const P = sampler(map.path);
+
+// --- mock game
+const towers = map.slots.map(() => null);
+let k = 0;
+if (gallery && !q.get('ge')) { k = 99; for (let i = 0; i < 15; i++) towers[i] = { slot: i, type: TOWER_ORDER[i % 5], level: 1 + Math.floor(i / 5), x: map.slots[i][0], y: map.slots[i][1], angle: -0.6, recoil: 0, kills: 0 }; }
+for (let i = 0; i < map.slots.length && k < 15; i++, k++) {
+  if (i % 4 === 3) continue; // leave some empty
+  const type = TOWER_ORDER[k % 5], level = 1 + (Math.floor(k / 5) % 3);
+  towers[i] = { slot: i, type, level, x: map.slots[i][0], y: map.slots[i][1], angle: k * 0.9, recoil: 0, cooldown: 0, totalSpent: 0, kills: 0 };
+}
+const enemyTypes = ['infantry', 'infantry', 'infantry', 'fast', 'heavy', 'infantry', 'heli', 'fast', 'infantry', 'heavy', 'boss', 'infantry', 'heli', 'infantry'];
+const count = +(q.get('n') || enemyTypes.length);
+const enemies = [];
+const galleryPos = (i) => [80 + (i % 7) * 85, (q.get('ge') ? 70 : 400) + Math.floor(i / 7) * 110];
+for (let i = 0; i < count; i++) {
+  const type = enemyTypes[i % enemyTypes.length], def = ENEMIES[type];
+  enemies.push({ id: i, type, x: 0, y: 0, angle: 0, hp: def.hp * (i % 3 === 0 ? 1 : 0.3 + (i % 5) * 0.15), maxHp: def.hp, dist: 0, air: def.air, radius: def.radius,
+    slowTimer: i % 4 === 1 ? 99 : 0, slowFactor: i % 4 === 1 ? 0.5 : 1, stunTimer: i % 7 === 2 ? 99 : 0, hitFlash: 0, anim: i, boss: !!def.boss, phase: i % 2 ? 2 : 1, dead: false,
+    d0: 120 + ((i * 97) % Math.max(200, P.L - 200)) });
+}
+const game = {
+  map, time: 0, enemies, towers, projectiles: [], effects: [], shake: 0, hp: 8, maxHp: 20, phase: 'wave',
+};
+const view = { selectedSlot: -1, previewType: null, airstrikeAim: false, pointer: null };
+const mode = q.get('view') || 'all';
+if (mode === 'all' || mode === 'select') {
+  const empty = towers.findIndex((t) => !t);
+  view.selectedSlot = empty; view.previewType = 'artillery';
+}
+if (mode === 'range') { view.selectedSlot = towers.findIndex((t) => t && t.level === 3); }
+if (gallery) { view.selectedSlot = -1; view.airstrikeAim = false; }
+else if (mode === 'aim' || mode === 'all') { view.airstrikeAim = true; view.pointer = { x: 1000, y: 450 }; }
+
+// static demo effects (looping)
+const fx = gallery ? [] : [
+  { kind: 'explosion', x: 640, y: 420, life: 0.7, radius: 60 },
+  { kind: 'hit', x: 700, y: 380, life: 0.25 },
+  { kind: 'text', x: 760, y: 300, life: 1.2, text: 'КРИТ!', color: '#ff5a3a' },
+  { kind: 'coin', x: 820, y: 320, life: 1, amount: 10 },
+  { kind: 'pulse', x: 0, y: 0, life: 0.6, radius: 150, attach: 'emp' },
+  { kind: 'beam', x: 0, y: 0, x2: 0, y2: 0, life: 0.25, attach: 'sniper' },
+  { kind: 'smoke', x: 900, y: 500, life: 1.4 },
+  { kind: 'airstrike', x: 1250, y: 560, life: AIRSTRIKE.delay + 0.6, radius: AIRSTRIKE.radius },
+  { kind: 'build', x: 0, y: 0, life: 0.6, attach: 'slot' },
+  { kind: 'upgrade', x: 0, y: 0, life: 1, attach: 'tower' },
+  ...(q.get('basehit') ? [{ kind: 'baseHit', x: map.path.at(-1)[0], y: map.path.at(-1)[1], life: 0.6 }] : []),
+  { kind: 'death', x: 560, y: 470, life: 3, enemyType: 'heavy', angle: 0.5 },
+  { kind: 'death', x: 600, y: 520, life: 3, enemyType: 'infantry', angle: 0.5 },
+  { kind: 'muzzle', x: 0, y: 0, life: 0.08, attach: 'mg' },
+];
+for (const f of fx) {
+  f.t = Math.random() * f.life;
+  if (f.attach && f.attach !== 'slot') {
+    const tw = towers.find((t) => t && (t.type === f.attach || f.attach === 'tower'));
+    if (tw) { f.x = tw.x; f.y = tw.y; f.x2 = tw.x + 200; f.y2 = tw.y + 60; f.angle = tw.angle; f.tower = tw.type; }
+  }
+  if (f.attach === 'slot') { const i = towers.findIndex((t) => !t); if (i >= 0) { f.x = map.slots[i][0]; f.y = map.slots[i][1]; } }
+}
+game.effects = fx;
+
+const hud = document.getElementById('hud');
+let last = performance.now(), frames = 0, fpsT = 0, fps = 0;
+const freeze = q.get('freeze');
+function tick(now) {
+  const dt = freeze ? 0 : Math.min(0.05, (now - last) / 1000); last = now;
+  game.time += dt;
+  for (const e of enemies) {
+    e.anim += dt;
+    if (gallery) { [e.x, e.y] = galleryPos(e.id); e.angle = -0.4; continue; }
+    const sp = ENEMIES[e.type].speed * (e.slowFactor || 1) * (e.stunTimer > 0 ? 0 : 1);
+    e.dist = (e.d0 + game.time * sp) % P.L;
+    if (e.air) { const p0 = map.path[0], p1 = map.path.at(-1); const u = e.dist / P.L; e.x = p0[0] + (p1[0] - p0[0]) * u; e.y = p0[1] + (p1[1] - p0[1]) * u; e.angle = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]); }
+    else { const p = P.at(e.dist); e.x = p.x; e.y = p.y; e.angle = p.a; }
+    e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
+    if (Math.random() < dt * 0.6) e.hitFlash = 1;
+  }
+  // towers aim at nearest enemy and "fire"
+  game.projectiles = [];
+  for (const tw of towers) {
+    if (!tw || gallery) continue;
+    let best = null, bd = 1e9;
+    for (const e of enemies) { const d = Math.hypot(e.x - tw.x, e.y - tw.y); if (d < bd) { bd = d; best = e; } }
+    if (best) tw.angle = Math.atan2(best.y - tw.y, best.x - tw.x);
+    tw.recoil = (game.time * 2 + tw.slot * 0.37) % 1 < 0.15 ? 1 - ((game.time * 2 + tw.slot * 0.37) % 1) / 0.15 : 0;
+    if (best) {
+      const u = (game.time * 1.3 + tw.slot * 0.21) % 1;
+      const x = tw.x + (best.x - tw.x) * u, y = tw.y + (best.y - tw.y) * u, a = tw.angle;
+      if (tw.type === 'mg') game.projectiles.push({ kind: 'bullet', x, y, angle: a });
+      if (tw.type === 'artillery') game.projectiles.push({ kind: 'shell', x, y, angle: a, sx: tw.x, sy: tw.y, tx: best.x, ty: best.y, t: u });
+      if (tw.type === 'missile') {
+        const trail = []; for (let j = 9; j >= 0; j--) { const uu = Math.max(0, u - j * 0.025); trail.push([tw.x + (best.x - tw.x) * uu + Math.sin(uu * 9) * 12, tw.y + (best.y - tw.y) * uu]); }
+        game.projectiles.push({ kind: 'missile', x: trail.at(-1)[0], y: trail.at(-1)[1], angle: a, trail });
+      }
+    }
+  }
+  for (const f of fx) { f.t += dt; if (f.t > f.life) f.t = 0; }
+  game.shake = q.get('shake') ? 6 : 0;
+  r.render(game, view);
+  frames++; fpsT += dt;
+  if (fpsT > 0.5) { fps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
+  hud.textContent = `${map.id} · ${map.theme} · ${canvas.width}x${canvas.height} · ${fps} fps · enemies ${enemies.length}`;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+canvas.addEventListener('pointermove', (e) => { view.pointer = r.screenToWorld(e.clientX, e.clientY); });
+canvas.addEventListener('pointerdown', (e) => {
+  const w = r.screenToWorld(e.clientX, e.clientY);
+  let best = -1, bd = 60;
+  map.slots.forEach((s, i) => { const d = Math.hypot(s[0] - w.x, s[1] - w.y); if (d < bd) { bd = d; best = i; } });
+  view.selectedSlot = best; view.previewType = best >= 0 && !towers[best] ? 'mg' : null;
+  console.log('world', w, 'back', r.worldToScreen(w.x, w.y), 'client', e.clientX, e.clientY);
+});
+
+if (q.get('thumbs') && MAPS) {
+  const box = document.getElementById('thumbs');
+  box.style.display = 'flex';
+  for (const m of MAPS) {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 360; box.appendChild(c);
+    r.drawThumbnail(m, c);
+  }
+}
+if (q.get('bench')) {
+  // fill all slots, then time render() calls
+  map.slots.forEach((sl, i) => { if (!towers[i]) towers[i] = { slot: i, type: TOWER_ORDER[i % 5], level: 1 + (i % 3), x: sl[0], y: sl[1], angle: i, recoil: 0 }; });
+  tick(performance.now()); // populate positions/projectiles
+  const N = 200; const t0 = performance.now();
+  for (let i = 0; i < N; i++) { game.time += 1 / 60; for (const e of enemies) e.anim += 1 / 60; r.render(game, view); }
+  const ms = (performance.now() - t0) / N;
+  console.log(`BENCH render avg ${ms.toFixed(2)} ms, enemies ${enemies.length}, towers ${towers.filter(Boolean).length}, projectiles ${game.projectiles.length}, canvas ${canvas.width}x${canvas.height}`);
+  { const s = r.worldToScreen(800, 450); const w = r.screenToWorld(s.x, s.y); const c = r.worldToScreen(0, 0); console.log(`BENCH roundtrip ${JSON.stringify(s)} -> ${w.x.toFixed(2)},${w.y.toFixed(2)} origin ${JSON.stringify(c)} vw ${innerWidth}x${innerHeight}`); }
+  const t1 = performance.now(); r.setMap(map); console.log(`BENCH setMap ${(performance.now() - t1).toFixed(1)} ms`);
+}
+window.__r = r; window.__game = game; window.__view = view;
+</script>
+</body>
+</html>
